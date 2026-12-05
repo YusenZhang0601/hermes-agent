@@ -16,6 +16,8 @@ import logging
 import time
 from typing import Any, Optional
 
+from agent.model_metadata_memo_keys import endpoint_memo_key
+
 logger = logging.getLogger("agent.model_metadata")
 
 # A remembered answer is fresh for ``_ENDPOINT_MODEL_CACHE_TTL``; it stays on disk this long so that a
@@ -64,7 +66,7 @@ def endpoint_context_length(models: dict[str, dict[str, Any]], model: str) -> Op
 def note_lookup(base_url: str, api_key: object, models: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
     """Pass ``models`` through, remembering it as this call stack's latest lookup of the endpoint."""
     from agent import model_metadata as mm
-    _LOOKUP.set((mm._endpoint_memo_key(mm._normalize_base_url(base_url), api_key), models))
+    _LOOKUP.set((endpoint_memo_key(mm._normalize_base_url(base_url), api_key), models))
     return models
 
 
@@ -74,7 +76,7 @@ def endpoint_probe_failure(base_url: str, api_key: object) -> Optional[EndpointP
     from agent import model_metadata as mm
     lookup = _LOOKUP.get()
     _LOOKUP.set(None)
-    if lookup is None or lookup[0] != mm._endpoint_memo_key(mm._normalize_base_url(base_url), api_key):
+    if lookup is None or lookup[0] != endpoint_memo_key(mm._normalize_base_url(base_url), api_key):
         return None
     return lookup[1] if isinstance(lookup[1], EndpointProbeFailure) else None
 

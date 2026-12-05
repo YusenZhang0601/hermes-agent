@@ -70,9 +70,10 @@ def _context_length_with_endpoint_key(model: str, model_cfg, base_url: str, prov
     profile's secrets; credential snapshots neither bind legacy rows nor maintain ``auth.json``.
     """
     from agent.model_metadata import get_model_context_length
+    from agent.model_metadata_auth import read_only_metadata_probe
     from hermes_cli.runtime_provider_custom import main_endpoint_key_for
 
-    with _config_profile_scope(profile):
+    with _config_profile_scope(profile), read_only_metadata_probe():
         api_key = main_endpoint_key_for(model_cfg, base_url, read_only=True)
         return get_model_context_length(model=model, base_url=base_url, provider=provider, api_key=api_key,
                                         config_context_length=None)
