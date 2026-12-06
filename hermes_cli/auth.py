@@ -938,8 +938,7 @@ def is_runtime_provider_routable(provider_id: str) -> bool:
 def read_credential_pool(provider_id: Optional[str] = None, *, read_only: bool = False) -> dict[str, Any]:
     """Return the persisted credential pool, or one provider slice.
 
-    In profile mode the global-root ``auth.json`` is a read-only fallback applied per provider ONLY
-    when the profile has zero entries for it (``hermes auth add`` in the profile shadows global); never for agent-CLI logins."""
+    In profiles, global auth is a read-only fallback for empty provider pools, never for agent-CLI logins."""
     options = {"read_only": True} if read_only else {}
     stores = (_load_auth_store(**options), _load_global_auth_store(**options))
     pool, global_pool = (p if isinstance(p := store.get("credential_pool"), dict) else {} for store in stores)
