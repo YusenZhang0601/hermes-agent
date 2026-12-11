@@ -21,8 +21,8 @@ The official base is recorded in `upstream.json`. The fork's contribution branch
   `model` section's `api_key` / `key_env` for the same origin. It is read without side effects, since
   the route is public: no `key_cmd`, credential pool rotation or OAuth refresh.
 - A failed `/models` probe of a custom endpoint keeps the window that endpoint last published. A
-  401/403/407/429, 5xx or transport failure uses the last successful answer, which the disk memo now
-  keeps for 30 days in any credential slot. Without one, a catalog *substring* match above the 256K
+  401/403/407/429, 5xx or transport failure uses the last successful answer from the same probe identity,
+  retained on disk for 30 days. It never borrows another credential's catalog. Without one, a catalog *substring* match above the 256K
   default (the hosted `qwen3.8-flash` 1M entry for the self-hosted `qwen3.8-flash-next`, 262,144)
   yields to the warned default. Exact catalog ids and 404/405/410/501 "no `/models`" answers keep the
   catalog. Upstream issue #147574 and PR #147575 address the catalog side of the same symptom.

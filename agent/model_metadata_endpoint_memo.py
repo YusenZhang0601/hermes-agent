@@ -90,17 +90,18 @@ def distrusts_catalog_hit(failure: Optional[EndpointProbeFailure], hit: tuple[st
             and hit[1] > DEFAULT_FALLBACK_CONTEXT)
 
 
-def last_published_context_length(model: str, base_url: str) -> Optional[int]:
-    """``model``'s window in the freshest successful ``/models`` answer listing it that the disk memo still
-    holds for this endpoint (within the retention), whichever credential slot it was stored under: the bare
-    URL, its ``/v1`` alternate (the probe tries both) or a per-credential ``"<url> [<key>]"`` slot.
-    Consulted only after a live probe failed, so it can only replace a catalog guess."""
+def last_published_context_length(model: str, base_url: str, api_key: object) -> Optional[int]:
+    """Use the freshest exact model window cached for this endpoint and its current probe identity."""
     from agent import model_metadata as mm
     normalized = mm._normalize_base_url(base_url)
     alternate = normalized[:-3].rstrip("/") if normalized.endswith("/v1") else normalized + "/v1"
+    key = mm.probe_api_key(api_key, normalized)
+    _, identity = mm.probe_memo_key(normalized, key)
+    allowed_slots = {slot for url in (normalized, alternate)
+                     if (slot := mm._endpoint_disk_slot((url, identity))) is not None}
     published = []
     for slot, entry in mm._load_json_dict(mm._get_endpoint_metadata_cache_path()).items():
-        if slot.split(" [", 1)[0] not in (normalized, alternate):
+        if slot not in allowed_slots:
             continue
         try:
             age = time.time() - float(entry["at"])

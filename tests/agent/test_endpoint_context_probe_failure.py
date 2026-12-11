@@ -115,21 +115,18 @@ def _remember(slot, *, age, model=MODEL):
     _memo_path().write_text(json.dumps({slot: {"at": time.time() - age, "models": models}}), encoding="utf-8")
 
 
-@pytest.mark.parametrize("failure", ["keyless-401", "upstream-502", "connection-refused"])
+@pytest.mark.parametrize("failure", ["upstream-502", "connection-refused"])
 def test_a_failed_probe_keeps_the_window_the_endpoint_last_published(gateways, failure):
     gateway = gateways()
     assert _window(gateway.url) == WINDOW
     _age_endpoint_memo(600)  # past the five-minute freshness window: the next lookup probes again
 
-    api_key = KEY
-    if failure == "keyless-401":
-        api_key = ""
-    elif failure == "upstream-502":
+    if failure == "upstream-502":
         gateway.failure = 502
     else:
         gateway.stop()
 
-    assert _window(gateway.url, api_key=api_key) == WINDOW
+    assert _window(gateway.url) == WINDOW
 
 
 def test_another_endpoints_probe_does_not_discard_the_last_published_window(gateways):
@@ -142,20 +139,37 @@ def test_another_endpoints_probe_does_not_discard_the_last_published_window(gate
     assert _window(first.url) == WINDOW
 
 
-@pytest.mark.parametrize("slot", ["{url}", "{root}", "{url} [credential-fingerprint]"])
-def test_the_last_published_window_is_found_in_any_slot_of_the_endpoint(gateways, slot):
-    """The probe tries the URL with and without ``/v1``, and memo slots may be per credential."""
+def _credential_slot(url):
+    return model_metadata._endpoint_disk_slot(model_metadata.probe_memo_key(url, KEY))
+
+
+@pytest.mark.parametrize("bare", [False, True])
+def test_the_last_published_window_matches_the_current_identity(gateways, bare):
     gateway = gateways()
     gateway.failure = 502
-    _remember(slot.format(url=gateway.url, root=gateway.url[: -len("/v1")]), age=3600)
-
+    url = gateway.url.removesuffix("/v1") if bare else gateway.url
+    _remember(_credential_slot(url), age=3600)
     assert _window(gateway.url) == WINDOW
+
+
+@pytest.mark.parametrize("other_key", ["", "another-gateway-key"])
+def test_last_published_window_does_not_cross_probe_credentials(gateways, other_key):
+    gateway = gateways()
+    # Use a different value from the general fallback to make any cross-key reuse observable.
+    assert _window(gateway.url) == WINDOW
+    _remember(_credential_slot(gateway.url), age=600)
+    data = json.loads(_memo_path().read_text(encoding="utf-8"))
+    next(iter(data.values()))["models"][MODEL]["context_length"] = 65536
+    _memo_path().write_text(json.dumps(data), encoding="utf-8")
+    model_metadata._endpoint_model_metadata_cache.clear()
+    model_metadata._endpoint_model_metadata_cache_time.clear()
+    assert _window(gateway.url, api_key=other_key) == model_metadata.DEFAULT_FALLBACK_CONTEXT
 
 
 def test_a_window_published_beyond_the_retention_is_not_used(gateways):
     gateway = gateways()
     gateway.failure = 502
-    _remember(gateway.url, age=31 * 86400)
+    _remember(_credential_slot(gateway.url), age=31 * 86400)
 
     assert _window(gateway.url) == model_metadata.DEFAULT_FALLBACK_CONTEXT
 
@@ -163,7 +177,7 @@ def test_a_window_published_beyond_the_retention_is_not_used(gateways):
 def test_an_old_catalog_does_not_lend_its_window_to_a_model_it_never_listed(gateways):
     gateway = gateways()
     gateway.failure = 502
-    _remember(gateway.url, age=3600, model="some-other-model")
+    _remember(_credential_slot(gateway.url), age=3600, model="some-other-model")
 
     assert _window(gateway.url) == model_metadata.DEFAULT_FALLBACK_CONTEXT
 
