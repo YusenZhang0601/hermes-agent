@@ -17,7 +17,6 @@ from __future__ import annotations
 import logging
 import sys
 from contextlib import contextmanager
-from contextvars import ContextVar
 import time
 from typing import Any
 
@@ -25,6 +24,7 @@ from agent.cache_bounds import evict_oldest
 from agent.command_token_source import materialize_probe_api_key
 from agent.credential_persistence import fingerprint_secret_value
 from agent.model_metadata_memo_keys import endpoint_memo_key
+from hermes_cli.auth_store_read import READ_ONLY_AUTH
 from hermes_cli.config import get_config_path, load_config
 from hermes_cli.config_backend import ConfigBackendUnavailable, config_cache_version_or_none
 from hermes_cli.config_providers import get_custom_provider_extra_headers
@@ -42,17 +42,14 @@ _MAX_ENDPOINTS = 64
 _resolved: dict[tuple[str, str, bool], tuple[float, Any, str, dict[str, str]]] = {}
 
 
-_READ_ONLY_PROBE: ContextVar[bool] = ContextVar("metadata_read_only_probe", default=False)
-
-
 @contextmanager
 def read_only_metadata_probe():
     """Keep public metadata route lookups separate from credential housekeeping."""
-    token = _READ_ONLY_PROBE.set(True)
+    token = READ_ONLY_AUTH.set(True)
     try:
         yield
     finally:
-        _READ_ONLY_PROBE.reset(token)
+        READ_ONLY_AUTH.reset(token)
 
 
 def _configured_key(model_cfg: dict[str, Any], base_url: str, *, read_only: bool = False) -> str:
@@ -76,7 +73,7 @@ def _configured_headers(cfg: dict[str, Any], model_cfg: dict[str, Any], base_url
 
 
 def _resolve(base_url: str) -> tuple[str, dict[str, str]]:
-    slot, now = (str(get_hermes_home()), base_url.strip().rstrip("/"), _READ_ONLY_PROBE.get()), time.monotonic()
+    slot, now = (str(get_hermes_home()), base_url.strip().rstrip("/"), READ_ONLY_AUTH.get()), time.monotonic()
     try:  # a remote config backend's version read can raise its outage (a SystemExit) too
         version = config_cache_version_or_none(get_config_path())
         hit = _resolved.get(slot)

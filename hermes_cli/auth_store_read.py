@@ -3,9 +3,13 @@ from __future__ import annotations
 
 import random
 import time
+from contextvars import ContextVar
 from pathlib import Path
 
 from hermes_platform.host.facts import os_family
+
+# Public discovery must not trigger credential repair or rotation.
+READ_ONLY_AUTH: ContextVar[bool] = ContextVar("read_only_auth", default=False)
 
 # A reader that opens the store while another process's ``os.replace`` swaps it in, or while a scanner holds it
 # without read sharing, gets a bare ``PermissionError`` on Windows (the C runtime maps the sharing violation to

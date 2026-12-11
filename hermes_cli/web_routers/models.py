@@ -59,9 +59,10 @@ def _free_tier_pins_main_model(profile: Optional[str]) -> bool:
     """On the free tier's route the agent build pins ``nous/welcome`` whatever ``model.default``
     says (``anon_auth.pin_model_for_route``). A fresh install keeps the example config's
     ``model.default``, so reporting that name painted a model no new session runs on."""
+    from agent.model_metadata_auth import read_only_metadata_probe
     from hermes_cli.anon_auth import free_tier_route
 
-    with _config_profile_scope(profile):
+    with _config_profile_scope(profile), read_only_metadata_probe():
         return free_tier_route()
 
 

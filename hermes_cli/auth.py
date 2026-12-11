@@ -34,7 +34,7 @@ from agent.auxiliary_unavailable import no_provider_message_for_profile
 from hermes_constants import OPENROUTER_BASE_URL, display_hermes_home, hermes_home_key, mkdir_under_hermes_home, secure_parent_dir
 from agent.credential_persistence import sanitize_borrowed_credential_payload
 from hermes_cli.auth_store_paths import _resolved_key, open_lock_file, store_lock_path
-from hermes_cli.auth_store_read import read_store_text
+from hermes_cli.auth_store_read import READ_ONLY_AUTH, read_store_text
 from utils import atomic_json_write, env_float, file_cache_version, is_truthy_value
 from hermes_cli.auth_zai_kimi import (
     ZAI_ENDPOINTS, detect_zai_endpoint)
@@ -532,7 +532,7 @@ def _load_global_auth_store(*, read_only: bool = False) -> dict[str, Any]:
     except Exception:
         _global_auth_store_cache = None
         return {}
-    if cache_key is not None and not read_only:
+    if cache_key is not None and not (read_only or READ_ONLY_AUTH.get()):
         _global_auth_store_cache = (*cache_key, store)
     return store
 
@@ -732,7 +732,7 @@ def _load_auth_store(auth_file: Optional[Path] = None, *, read_only: bool = Fals
             auth_file, exc_info=True)
         raise
     except Exception as exc:
-        if read_only:
+        if read_only or READ_ONLY_AUTH.get():
             return _empty_auth_store()
         # Genuine corruption: unparseable JSON or non-UTF-8 bytes. Preserve a copy, but never
         # advertise a backup that was not written.
@@ -932,9 +932,9 @@ def read_credential_pool(provider_id: None = None, *, read_only: bool = False) -
 def read_credential_pool(provider_id: str, *, read_only: bool = False) -> list[Any]: ...
 def read_credential_pool(provider_id: Optional[str] = None, *, read_only: bool = False) -> dict[str, Any] | list[Any]:
     """Return the persisted pool or its provider slice, with profile-safe global fallback."""
-    options = {"read_only": True} if read_only else {}
-    pool, global_pool = (p if isinstance(p := store.get("credential_pool"), dict) else {}
-                         for store in (_load_auth_store(**options), _load_global_auth_store(**options)))
+    stores = ((_load_auth_store(read_only=True), _load_global_auth_store(read_only=True))
+              if read_only else (_load_auth_store(), _load_global_auth_store()))
+    pool, global_pool = (p if isinstance(p := store.get("credential_pool"), dict) else {} for store in stores)
     if provider_id is None:
         merged = dict(pool)
         for gp_key, gp_entries in global_pool.items():
@@ -1497,6 +1497,8 @@ def _openrouter_auto_detected(scoped_key_env: Callable[[str], str]) -> bool:
         # auto-detection — the user sees `hermes auth list` showing the credential while requests go out
         # with no Authorization header ("HTTP 401: Missing Authentication header"). The env-var check above
         # only covers OPENROUTER_API_KEY and an sk-or- key in OPENAI_API_KEY. See issue #42130.
+        if READ_ONLY_AUTH.get():
+            return bool(read_credential_pool("openrouter", read_only=True))
         from agent.credential_pool import load_pool as _load_pool
         return bool(_load_pool("openrouter").has_credentials())
     except Exception as e:
@@ -1512,6 +1514,8 @@ def _logged_in_oauth_active_provider(*, skip_free_tier: bool = False) -> Optiona
             from hermes_cli.anon_auth import free_inference_active, has_guest
             if has_guest() and (skip_free_tier or not free_inference_active()):
                 return None  # this guest carries no inference here (or is being discounted): not a login
+        if READ_ONLY_AUTH.get():  # Keep an explicit stored provider rather than refreshing to classify it.
+            return _maybe if _maybe in PROVIDER_REGISTRY else None
         if _maybe and _maybe in PROVIDER_REGISTRY and ((st := get_auth_status(_maybe)).get("logged_in") or st.get("needs_refresh")):
             return _maybe
     except Exception as e:
@@ -1606,20 +1610,9 @@ def resolve_provider(
     explicit_api_key: Optional[str] = None,
     explicit_base_url: Optional[str] = None,
     skip_free_tier: bool = False) -> str:
-    """Determine which inference provider to use.
-
-    "auto" priority (explicit intent beats a stale OAuth login): 1. CLI api_key/base_url ->
-    "openrouter"; 2. config.yaml ``model.provider``; 3. OPENROUTER_API_KEY (or an sk-or- key in
-    OPENAI_API_KEY) -> "openrouter"; 4. OpenRouter pool; 5. provider env keys; 6. auth.json ``active_provider``;
-    7. Nous free tier when a claimed guest exists on the desktop's local backend (never created here);
-    8. AWS Bedrock chain; 9. AuthError(no_provider_configured).
-
-    ``skip_free_tier`` hides rungs 6-for-a-free-tier-identity and 7: the boot bootstrap asks
-    "what would carry inference if the free tier did not exist?" to decide whether a fresh identity
-    may become ``active_provider``.
-
-    1. 3. 4. 5. Provider-specific API keys (GLM, Kimi, MiniMax, ...) -> that provider 7. 8. Error (no
-    provider configured) See #29285.
+    """Resolve an explicit provider or, for auto, CLI overrides, configured provider, OpenRouter
+    keys/pool, provider env keys, active OAuth, claimed Nous free tier, then Bedrock; else AuthError.
+    ``skip_free_tier`` hides the claimed tier and its active identity for bootstrap decisions.
     """
     normalized = (requested or "auto").strip().lower()
     normalized = _plugin_aliases().get(normalized, normalized)
