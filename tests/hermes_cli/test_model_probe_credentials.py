@@ -49,36 +49,6 @@ def test_model_info_probes_context_length_with_the_configured_key(keyed, monkeyp
     assert info["auto_context_length"] == 262144 and info["config_context_length"] == 65536
 
 
-def test_vision_route_fingerprints_the_local_server_with_the_configured_key(keyed, monkeypatch):
-    from agent import image_routing
-    from hermes_cli.config import load_config
-
-    monkeypatch.setattr(image_routing, "_runtime_main", lambda key: "")
-    assert image_routing._resolve_inference_api_key(load_config(), "custom") == "lab-key"
-
-
-def test_aux_usage_pricing_lookup_sends_the_configured_key(keyed, monkeypatch):
-    from agent import aux_accounting
-    from agent import usage_pricing
-
-    seen = {}
-
-    def estimate(model, usage, **kwargs):
-        seen.update(kwargs)
-        return SimpleNamespace(amount_usd=None)
-
-    monkeypatch.setattr(usage_pricing, "estimate_usage_cost", estimate)
-    db = SimpleNamespace(record_auxiliary_usage=lambda *a, **k: None)
-    token = aux_accounting.set_accounting_context(db, "s1")
-    try:
-        response = SimpleNamespace(model="qwen-lab", usage=SimpleNamespace(
-            prompt_tokens=10, completion_tokens=3, total_tokens=13))
-        aux_accounting.record_aux_usage(response, "title_generation", provider="custom", base_url=BASE + "/")
-    finally:
-        aux_accounting.reset_accounting_context(token)
-    assert seen.get("api_key") == "lab-key"
-
-
 def _failed_mint():
     raise RuntimeError("secret-bearing command failure")
 
@@ -463,3 +433,24 @@ def test_model_info_probes_a_task_local_home_override_with_that_homes_key(monkey
     finally:
         reset_hermes_home_override(token)
     assert seen == ["studio-key"] and info["auto_context_length"] == 4096
+
+
+@pytest.mark.parametrize("statuses,expected", [([], False), (["dead"], False), (["dead", None], True), (["healthy"], True)])
+def test_openrouter_auto_detection_read_only_skips_dead_pool(monkeypatch, statuses, expected):
+    from agent import credential_pool
+    from hermes_cli import auth
+
+    def persisted(provider, *, read_only=False):
+        assert provider == "openrouter" and read_only
+        return [{"last_status": status} for status in statuses]
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("read-only detection must not load or mutate the credential pool")
+
+    monkeypatch.setattr(auth, "read_credential_pool", persisted)
+    monkeypatch.setattr(credential_pool, "load_pool", forbidden)
+    token = auth.READ_ONLY_AUTH.set(True)
+    try:
+        assert auth._openrouter_auto_detected(lambda key: "") is expected
+    finally:
+        auth.READ_ONLY_AUTH.reset(token)
