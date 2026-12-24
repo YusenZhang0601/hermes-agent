@@ -51,7 +51,7 @@ def test_corrupt_auth_file_is_not_repaired_by_metadata_read(tmp_path, monkeypatc
     for target in (path, inherited):
         target.write_text("{broken", encoding="utf-8")
 
-    assert load_probe_pool(provider, {"base_url": URL}, URL) is None
+    assert load_probe_pool("lab", {"base_url": URL}, URL) is None
     for target in (path, inherited):
         assert target.read_text(encoding="utf-8") == "{broken"
         assert not target.with_suffix(".json.corrupt").exists()
