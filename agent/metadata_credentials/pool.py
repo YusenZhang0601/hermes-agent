@@ -10,8 +10,12 @@ from utils import same_base_url_origin
 class _ProbePool(CredentialPool):
     """A disposable snapshot: no refresh, resync, or credential-store writes."""
 
-    def _resync_stale_entry(self, entry: PooledCredential) -> PooledCredential:
+    def _resync_stale_entry(self, entry: PooledCredential, *, new_selection: bool = False) -> PooledCredential:
         return entry
+
+    def _maybe_hydrate_claude_code_row(self, new_selection: bool) -> None:
+        # The snapshot contains only endpoint-bound manual API keys, never borrowed OAuth.
+        pass
 
     def _persist(self, **kwargs: Any) -> None:
         # Availability checks can prune dead entries even for choose().
